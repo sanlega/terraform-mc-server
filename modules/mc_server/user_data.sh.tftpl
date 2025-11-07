@@ -1,0 +1,134 @@
+#!/bin/bash -ex
+set -euo pipefail
+
+mc_root="${mc_root}"
+mc_bucket="${mc_bucket}"
+mc_type="${mc_type}"
+mc_version="${mc_version}"
+MINECRAFT_JAR="minecraft_server.jar"
+SSH_USER="ec2-user"
+
+amazon_linux_setup() {
+  dnf update -y
+  dnf install -y java-21-amazon-corretto-headless wget awscli jq
+  dnf install -y dnf-automatic
+  systemctl enable dnf-automatic.timer || true
+  systemctl start dnf-automatic.timer || true
+  dnf install -y git gcc make
+  cd /tmp
+  git clone https://github.com/Tiiffi/mcrcon.git
+  cd mcrcon
+  make
+  make install
+  cd /
+  rm -rf /tmp/mcrcon
+
+%{ if enable_web_panel ~}
+  curl -fsSL https://raw.githubusercontent.com/filebrowser/get/master/get.sh | bash
+  mkdir -p /etc/filebrowser
+  filebrowser config init --port ${web_panel_port} --address 0.0.0.0 --root ${mc_root} --database /etc/filebrowser/filebrowser.db
+  filebrowser config set --auth.method=json --database /etc/filebrowser/filebrowser.db
+  filebrowser users add ${web_panel_user} ${web_panel_password} --perm.admin --database /etc/filebrowser/filebrowser.db
+  
+  cat <<FILEBROWSER_SERVICE >/etc/systemd/system/filebrowser.service
+[Unit]
+Description=File Browser for Minecraft Management
+After=network.target minecraft.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/filebrowser --database /etc/filebrowser/filebrowser.db
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+FILEBROWSER_SERVICE
+
+  systemctl daemon-reload
+  systemctl enable filebrowser
+%{ endif ~}
+
+  cat <<SYSTEMD >/etc/systemd/system/minecraft.service
+[Unit]
+Description=Minecraft Server
+After=network.target
+
+[Service]
+Type=simple
+User=$SSH_USER
+WorkingDirectory=${mc_root}
+ExecStart=/usr/bin/java -Xmx${java_xmx} -Xms${java_xms} -jar $MINECRAFT_JAR nogui
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+SYSTEMD
+
+  systemctl enable minecraft
+}
+
+download_minecraft_server() {
+  local wget_bin
+  wget_bin="$( which wget )"
+  "$wget_bin" -O "${mc_root}/version_manifest.json" "https://launchermeta.mojang.com/mc/game/version_manifest.json"
+  local target_version="${mc_version}"
+  if [[ "${mc_version}" == "latest" ]]; then
+    if [[ "${mc_type}" == "snapshot" ]]; then
+      target_version="$( jq -r '.latest.snapshot' "${mc_root}/version_manifest.json" )"
+    else
+      target_version="$( jq -r '.latest.release' "${mc_root}/version_manifest.json" )"
+    fi
+  fi
+  local versions_url
+  versions_url="$( jq -r --arg V "$target_version" '.versions[] | select(.id == $V) | .url' "${mc_root}/version_manifest.json" )"
+  local server_url
+  server_url="$( curl -s "$versions_url" | jq -r '.downloads.server.url' )"
+  "$wget_bin" -O "${mc_root}/$MINECRAFT_JAR" "$server_url"
+}
+
+mkdir -p "${mc_root}"
+amazon_linux_setup
+aws s3 sync "s3://${mc_bucket}" "${mc_root}" || true
+if [[ ! -e "${mc_root}/$MINECRAFT_JAR" ]]; then
+  download_minecraft_server
+fi
+
+cat >"${mc_root}/eula.txt"<<EULA
+#By changing the setting below to TRUE you are indicating your agreement to our EULA (https://account.mojang.com/documents/minecraft_eula).
+eula=true
+EULA
+
+%{ if enable_rcon || server_name != "" ~}
+cat >>"${mc_root}/server.properties"<<SERVER_CONFIG
+%{ if enable_rcon ~}
+enable-rcon=true
+rcon.port=${rcon_port}
+rcon.password=${rcon_password}
+%{ endif ~}
+%{ if server_name != "" ~}
+motd=${server_name}
+server-name=${server_name}
+%{ endif ~}
+SERVER_CONFIG
+%{ endif ~}
+
+%{ if mc_backup_freq_minutes > 0 ~}
+mkdir -p /etc/cron.d
+cat >/etc/cron.d/minecraft<<CRON
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin:${mc_root}
+*/${mc_backup_freq_minutes} * * * *  $SSH_USER  /usr/bin/aws s3 sync ${mc_root} s3://${mc_bucket}
+CRON
+chmod 0644 /etc/cron.d/minecraft
+%{ else ~}
+echo "Backups disabled (backup_preset='none'). Skipping cron setup."
+%{ endif ~}
+
+chown -R "$SSH_USER":"$SSH_USER" "${mc_root}"
+systemctl start minecraft
+%{ if enable_web_panel ~}
+systemctl start filebrowser
+%{ endif ~}
+
+
