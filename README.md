@@ -1,5 +1,7 @@
 # Terraform AWS Minecraft Server
 
+[![GitHub](https://img.shields.io/badge/GitHub-Repository-blue)](https://github.com/sanlega/terraform-mc-server)
+
 A production-ready Terraform module for deploying a Minecraft server on AWS EC2 with automated backups, RCON support, and web-based management.
 
 ## 🚀 Features
@@ -78,8 +80,8 @@ A production-ready Terraform module for deploying a Minecraft server on AWS EC2 
 ### 1. Clone and Navigate
 
 ```bash
-git clone <your-repo-url>
-cd MCserver/examples/simple
+git clone https://github.com/sanlega/terraform-mc-server.git
+cd terraform-mc-server/examples/simple
 ```
 
 ### 2. Configure Variables
@@ -412,7 +414,7 @@ sudo cat /etc/cron.d/minecraft
 
 Contributions welcome! Please:
 
-1. Fork the repository
+1. Fork the [repository](https://github.com/sanlega/terraform-mc-server)
 2. Create a feature branch
 3. Make your changes
 4. Test thoroughly
@@ -430,7 +432,7 @@ This project is provided as-is for educational and personal use.
 ## 📞 Support
 
 For issues and questions:
-- Open an issue on GitHub
+- Open an issue on [GitHub](https://github.com/sanlega/terraform-mc-server/issues)
 - Check existing issues for solutions
 - Review the module documentation
 
